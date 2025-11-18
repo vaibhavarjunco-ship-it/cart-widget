@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>Mini Cart Widget</title>
+  <style>
+    body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial; margin:12px; }
+    .product, .cart { border:1px solid #ddd; padding:12px; border-radius:8px; max-width:420px; }
+    button { padding:8px 12px; border-radius:6px; border:0; cursor:pointer; box-shadow:0 1px 0 rgba(0,0,0,0.05); }
+    .add { background:#0b79f7; color:white; }
+    .small { font-size:0.9rem; color:#555; }
+    .cart-row { display:flex; justify-content:space-between; margin:8px 0; }
+    .qty { width:50px; }
+    .empty { color:#777; }
+    a { color:#0b79f7; text-decoration:none; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script>
+  (function(){
+    const LS_KEY = 'my_simple_cart_v1';
+
+    function getCart(){
+      try {
+        return JSON.parse(localStorage.getItem(LS_KEY) || '[]');
+      } catch(e){
+        return [];
+      }
+    }
+    function saveCart(c){ localStorage.setItem(LS_KEY, JSON.stringify(c)); }
+    function findItem(cart, sku){ return cart.find(i => i.sku === sku); }
+
+    function addToCart(item){
+      const cart = getCart();
+      const existing = findItem(cart, item.sku);
+      if(existing){
+        existing.qty += item.qty || 1;
+      } else {
+        cart.push(Object.assign({qty: item.qty || 1}, item));
+      }
+      saveCart(cart);
+    }
+
+    function updateQty(sku, qty){
+      const cart = getCart();
+      const it = findItem(cart, sku);
+      if(!it) return;
+      it.qty = Math.max(0, Math.floor(qty));
+      const remaining = cart.filter(i => i.qty > 0);
+      saveCart(remaining);
+    }
+
+    function removeItem(sku){
+      const cart = getCart().filter(i => i.sku !== sku);
+      saveCart(cart);
+    }
+
+    function qs(){ return new URLSearchParams(location.search); }
+    function getParam(name){ return qs().get(name); }
+
+    function formatMoney(n){ return Number(n).toFixed(2); }
+
+    // Renderers
+    function renderProduct(target, params){
+      const sku = params.get('sku') || params.get('id') || 'SKU-'+Math.random().toString(36).slice(2,7);
+      const name = params.get('name') || 'Product';
+      const price = parseFloat(params.get('price') || '0') || 0;
+      const desc = params.get('desc') || '';
+
+      target.innerHTML = `
+        <div class="product">
+          <h3>${escapeHtml(name)}</h3>
+          <div class="small">SKU: ${escapeHtml(sku)} • ₹ ${formatMoney(price)}</div>
+          ${desc ? `<p>${escapeHtml(desc)}</p>` : ''}
+          <div style="margin-top:10px">
+            <label class="small">Quantity: <input id="qty" type="number" min="1" value="1" class="qty"></label>
+            <button id="addBtn" class="add">Add to cart</button>
+            <div id="msg" style="display:inline-block;margin-left:10px"></div>
+          </div>
+        </div>
+      `;
+
+      target.querySelector('#addBtn').addEventListener('click', () => {
+        const q = Math.max(1, parseInt(target.querySelector('#qty').value||1));
+        addToCart({ sku, name, price, qty: q });
+        const m = target.querySelector('#msg');
+        m.textContent = 'Added ✓';
+        setTimeout(() => m.textContent = '', 1500);
+      });
+    }
+
+    function renderCart(target){
+      const cart = getCart();
+      if(cart.length === 0){
+        target.innerHTML = `<div class="cart"><strong>Your cart</strong><p class="empty">Your cart is empty</p></div>`;
+        return;
+      }
+      let html = `<div class="cart"><strong>Your cart</strong>`;
+      let total = 0;
+      cart.forEach(it => {
+        const line = it.price * it.qty;
+        total += line;
+        html += `
+          <div class="cart-row" data-sku="${escapeHtml(it.sku)}">
+            <div>
+              <div><strong>${escapeHtml(it.name)}</strong></div>
+              <div class="small">SKU: ${escapeHtml(it.sku)} • ₹ ${formatMoney(it.price)} each</div>
+            </div>
+            <div style="text-align:right">
+              <input class="qty" data-sku="${escapeHtml(it.sku)}" type="number" min="0" value="${it.qty}">
+              <div class="small">₹ ${formatMoney(line)}</div>
+              <div><button class="remove" data-sku="${escapeHtml(it.sku)}">Remove</button></div>
+            </div>
+          </div>
+        `;
+      });
+      html += `<hr><div style="text-align:right"><strong>Total: ₹ ${formatMoney(total)}</strong></div>`;
+      html += `<div style="margin-top:10px"><button id="clear">Clear cart</button> <button id="checkout">Checkout</button></div>`;
+      html += `</div>`;
+      target.innerHTML = html;
+
+      // wire up quantity changes and remove
+      target.querySelectorAll('input.qty').forEach(inp => {
+        inp.addEventListener('change', (e) => {
+          const sku = e.target.dataset.sku;
+          updateQty(sku, e.target.value);
+          // re-render
+          renderCart(target);
+        });
+      });
+      target.querySelectorAll('button.remove').forEach(b => {
+        b.addEventListener('click', (e) => {
+          removeItem(e.target.dataset.sku);
+          renderCart(target);
+        });
+      });
+      target.querySelector('#clear').addEventListener('click', () => {
+        saveCart([]);
+        renderCart(target);
+      });
+      target.querySelector('#checkout').addEventListener('click', () => {
+        alert('Checkout placeholder — integrate with your payment / order flow.');
+      });
+    }
+
+    // small sanitizer
+    function escapeHtml(s){
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    // Auto-add via ?add=sku&name=...&price=...
+    function maybeAutoAdd(params){
+      const add = params.get('add'); // sku value
+      if(!add) return false;
+      const sku = add;
+      const name = params.get('name') || params.get('product') || 'Product';
+      const price = parseFloat(params.get('price')||'0') || 0;
+      const qty = Math.max(1, parseInt(params.get('qty')||'1'));
+      addToCart({ sku, name, price, qty });
+      return true;
+    }
+
+    // Main
+    const root = document.getElementById('root');
+    const params = qs();
+    if(maybeAutoAdd(params)){
+      // show a quick message then show cart
+      root.innerHTML = `<div class="product"><strong>Item added to cart ✓</strong><div class="small">You can close this window or <a href="${location.pathname + '?show=cart'}">view cart</a>.</div></div>`;
+      // also optionally navigate to cart view after a second:
+      setTimeout(()=> {
+        if(params.get('redirect') === 'cart' || true) {
+          location.search = '?show=cart';
+        }
+      }, 600);
+      return;
+    }
+
+    const show = (params.get('show') || 'product').toLowerCase();
+    if(show === 'cart'){
+      renderCart(root);
+    } else {
+      // product page: require sku, name, price supplied via query params
+      if(!params.get('sku') && !params.get('name')){
+        root.innerHTML = `<div class="product"><strong>Widget</strong><div class="small">To show a product include query parameters: ?show=product&sku=123&name=Hat&price=19.99</div></div>`;
+      } else {
+        renderProduct(root, params);
+      }
+    }
+
+  })();
+  </script>
+</body>
+</html>
